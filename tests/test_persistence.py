@@ -44,7 +44,7 @@ def test_persistence_favors_the_last_turn_at_a_junction():
     # Coming through the junction the same way, the turn the rat made gets the bonus. Every value is 0, so the
     # logits are 2 for that turn and 0 for the other, and P(turn) = e^2 / (e^2 + 1)
     candidates = learner.junction_candidates(junction, entry_hex)
-    probabilities = learner.softmax_probabilities(junction, candidates, None, entry_hex=entry_hex)
+    probabilities = learner.softmax_probabilities([entry_hex, junction], candidates, None)
     assert dict(zip(candidates, probabilities))[turn] == pytest.approx(np.exp(2.0) / (np.exp(2.0) + 1))
 
     # Coming into the junction from a neighbor the rat never came from, it's a different state, so there's
@@ -54,7 +54,7 @@ def test_persistence_favors_the_last_turn_at_a_junction():
                        if (neighbor, junction) not in moves_made
                        and learner.junction_candidates(junction, neighbor) is not None)
     other_candidates = learner.junction_candidates(junction, other_entry)
-    probabilities = learner.softmax_probabilities(junction, other_candidates, None, entry_hex=other_entry)
+    probabilities = learner.softmax_probabilities([other_entry, junction], other_candidates, None)
     np.testing.assert_allclose(probabilities, [0.5, 0.5])
 
 
