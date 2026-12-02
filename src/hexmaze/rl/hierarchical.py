@@ -231,9 +231,15 @@ class HierarchicalFit:
         held_out_nll (dict or None): With cross_validate, {session key: -log p(the
             session's data | the group distribution fit without it)} (lower is better, see
             the module docstring). None without cross_validate
+        session_hessian (dict): {session key: the Hessian of NLL - log N(x; mu, Sigma) at the
+            session's MAP}, in unbounded numbers. Its inverse is the session's posterior
+            covariance (the Laplace approximation), so it says how well the session pins
+            down each parameter, and which parameters trade off
+        hessian_clipped (dict): {session key: whether its Hessian wasn't positive definite, so
+            we clipped its eigenvalues (see _fit_session)}
 
-    Note session_values, session_nll, log_marginal_likelihood and ibic come from the last
-    E-step, and group_effects and group_covariance come from the M-step after it. Once EM
+    Note session_values, session_nll, session_hessian, log_marginal_likelihood and ibic come
+    from the last E-step, and group_effects and group_covariance come from the M-step after it. Once EM
     has converged, that last M-step barely changes the group distribution.
     """
 
@@ -253,6 +259,8 @@ class HierarchicalFit:
     history: list
     learners: dict = field(default_factory=dict)
     held_out_nll: dict = None
+    session_hessian: dict = None
+    hessian_clipped: dict = None
 
     @property
     def group_sd(self):
@@ -928,5 +936,7 @@ def fit_hierarchical(session_nlls, start_values, kinds, param_names=None, covari
             converged=fit["converged"],
             history=fit["history"],
             held_out_nll={key: held_out_nll[key] for key in group_keys[group]} if cross_validate else None,
+            session_hessian={key: estimates[key]["hessian"] for key in group_keys[group]},
+            hessian_clipped={key: estimates[key]["hessian_clipped"] for key in group_keys[group]},
         )
     return results[None] if groups is None else results
