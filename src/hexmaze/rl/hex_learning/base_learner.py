@@ -165,8 +165,10 @@ class BaseHexLearner:
 
     # The parameters every learner has, no matter which update rules it uses:
     # {name: (first starting value for fit_choices, kind)}. Each update rule and choice
-    # rule adds its own (see UpdateRule.FIT_PARAMS and ChoiceRule.FIT_PARAMS)
-    FIT_PARAMS = {"gamma": (0.9, "unit"), "beta": (2.0, "positive")}
+    # rule adds its own (see UpdateRule.FIT_PARAMS and ChoiceRule.FIT_PARAMS). The
+    # starting values are about where the rats' fits end up (the median across sessions
+    # of every hierarchical fit so far), so fits start close to where they're going
+    FIT_PARAMS = {"gamma": (0.95, "unit"), "beta": (5.0, "positive")}
 
     def __init__(
         self,
