@@ -77,21 +77,31 @@ class _ChoiceFit:
         self.data = data
         self.score_at = score_at
 
-    def build(self, free_values):
-        """Build a fresh learner with these values for the free parameters."""
+        # Pooling the sweeps (see sweep_window) doesn't depend on the parameters, so pool
+        # them once here instead of on every NLL. The learners we score with then use the
+        # pooled sweeps as they are (sweep_window=None)
+        self.scoring_data, self.scoring_kwargs = data, kwargs
+        if kwargs.get("sweep_window") is not None and data.get("swept_hexes") is not None:
+            self.scoring_data = {**data, "swept_hexes": pool_sweeps(data["swept_hexes"], kwargs["sweep_window"])}
+            self.scoring_kwargs = {**kwargs, "sweep_window": None}
+
+    def build(self, free_values, kwargs=None):
+        """Build a fresh learner with these values for the free parameters (and these
+        constructor arguments, instead of the fit's)."""
+        kwargs = self.kwargs if kwargs is None else kwargs
         params = dict(self.fixed)
         params.update(zip(self.free_names, free_values))
         if self.rules is None:
             # The class builds its own fresh rules on every call
-            return self.cls(self.maze, reward_probs=self.reward_probs, **params, **self.kwargs)
+            return self.cls(self.maze, reward_probs=self.reward_probs, **params, **kwargs)
         return self.cls(
             self.maze, rules=copy.deepcopy(self.rules), reward_probs=self.reward_probs,
-            **params, **self.kwargs,
+            **params, **kwargs,
         )
 
     def nll(self, free_values):
         """Get the choice NLL with these values for the free parameters."""
-        return self.build(free_values).choice_nll(**self.data, score_at=self.score_at)
+        return self.build(free_values, self.scoring_kwargs).choice_nll(**self.scoring_data, score_at=self.score_at)
 
 
 # Map each outline color name to a colormap used to shade a changed hex's outline by
@@ -261,6 +271,8 @@ class BaseHexLearner:
         self.prior_table = None  # {context: {hex: value}} or None
         self._hex_distances = None
         self._choice_points = {}
+        self._entry_directions = {}
+        self._directions_from_rat = {}
         self.V = {}
         self.reset()
 
@@ -460,6 +472,8 @@ class BaseHexLearner:
         # Clear the cached distances and choice points (they were for the old maze)
         self._hex_distances = None
         self._choice_points = {}
+        self._entry_directions = {}
+        self._directions_from_rat = {}
 
         # Get the states that exist in the new maze. Drop values for hexes that
         # are now barriers (so if that hex opens up again later, the agent has to
@@ -836,7 +850,7 @@ class BaseHexLearner:
     #  Reading values along a timeseries
 
     def value_timeseries(self, trajectories, rewards, sampled_hexes, represented_hexes=None,
-                         replayed_hexes=None, mazes=None, trials_per_block=None, values="trial"):
+                         replayed_hexes=None, mazes=None, trials_per_block=None):
         """
         Get the value of the rat's current hex, and of the hex it is representing,
         at every sample of a timeseries.
@@ -844,23 +858,17 @@ class BaseHexLearner:
         This steps through the session exactly like `learn` does, and gets values for
         every sample of a finer-grained timeseries: `sampled_hexes[trial][i]` is the
         hex the rat was in at sample i of that trial, and `represented_hexes[trial][i]`
-        is the hex it was representing at that sample. Both are read from the same
-        value table, so they can be compared directly.
+        is the hex it was representing at that sample. Both are read from the values
+        while the rat was in that hex of its path, including any updates from earlier in
+        this trial (the same values a choice made there would use), so they can be
+        compared directly. Note a hex's value then jumps when the rat leaves it (bc of
+        that step's own update), which doesn't tell us anything about where the rat went.
 
-        `values` picks which value table each sample is read from:
-
-            "trial"  the values at the start of the trial, so a hex's value doesn't
-                     change within a trial (the only thing that changes the
-                     timeseries is which hex the rat is at or representing).
-            "step"   the values while the rat was in that hex, including any updates
-                     from earlier in this trial. Note a hex's value then jumps when
-                     the rat leaves it (bc of that step's own update), which doesn't
-                     tell us anything about where the rat went.
-
-        For a directional learner, each hex is valued in the direction the rat would
-        enter it (see resolve_snapshot_entry_directions), same as the values
-        animate_learning shows. For "trial" this means walking out from where the
-        trial started, and for "step" from where the rat is right now.
+        For a directional learner, each hex is read from the rat's point of view where it
+        is at that sample, the way it was last seen ahead of the rat (see
+        directions_from_rat). This is the same way a choice reads the hexes the rat
+        represented (see sweeps_along_move), so V(represented) here is the same value a
+        choice would use for that hex.
 
         Parameters:
             trajectories (list of list of int): Hex path for each trial (see learn)
@@ -875,7 +883,6 @@ class BaseHexLearner:
             mazes (list, optional): The maze for each block of trials, for a session
                 with barrier changes (see learn)
             trials_per_block (list of int, optional): How many trials are run on each maze
-            values ({"trial", "step"}): Which value table each sample is read from, as above
 
         Returns:
             pd.DataFrame: One row per sample, with columns for the trial, the sample's
@@ -919,24 +926,15 @@ class BaseHexLearner:
             if represented is None:
                 represented = [None] * len(samples)
 
-            if values == "trial":
-                # Read every sample in this trial from the values before the trial
-                table = self.snapshot(path, 0)["values"][context]
-                self.learn_path(path, reward, context, trial_replay)
-                table_for_step = [table] * len(path)
-            elif values == "step":
-                history = self.learn_path(path, reward, context, trial_replay, record=True)
-
-                # Get the values while the rat was on each hex of the path (the last
-                # snapshot from when it arrived there). If no rule changed anything
-                # on a step, use the values from the step before
-                table_at_step = {snap["step"]: snap["values"][context] for snap in history}
-                table_for_step, table = [], history[0]["values"][context]
-                for step in range(len(path)):
-                    table = table_at_step.get(step, table)
-                    table_for_step.append(table)
-            else:
-                raise ValueError(f'values must be "trial" or "step", got {values!r}')
+            # Get the values while the rat was on each hex of the path (the last
+            # snapshot from when it arrived there). If no rule changed anything
+            # on a step, use the values from the step before
+            history = self.learn_path(path, reward, context, trial_replay, record=True)
+            table_at_step = {snap["step"]: snap["values"][context] for snap in history}
+            table_for_step, table = [], history[0]["values"][context]
+            for step in range(len(path)):
+                table = table_at_step.get(step, table)
+                table_for_step.append(table)
 
             for sample, (hex, represented_hex, step) in enumerate(zip(samples, represented, steps)):
                 table = table_for_step[step]
@@ -973,13 +971,15 @@ class BaseHexLearner:
         # trial) has no way back, so all three neighbors are candidates
         return [n for n in all_neighbors if n != entry_hex]
 
-    def junction_choice_info(self, cur_hex, entry_hex, next_hex, context, sweeps=None):
+    def junction_choice_info(self, path, next_hex, context, sweeps=None):
         """
         Get the left/right choice the rat made at a junction on this step (scored the
-        same way as choice_nll with score_at="junctions").
+        same way as choice_nll with score_at="junctions"), when it has run `path` so far
+        this trial (so it's at path[-1], having come from path[-2]) and next moved to
+        next_hex.
 
-        Returns None if cur_hex isn't a real 3-way junction, or next_hex is
-        entry_hex, meaning the rat backtracked. (This is valid, just not a binary
+        Returns None if path[-1] isn't a real 3-way junction, or next_hex is
+        path[-2], meaning the rat backtracked. (This is valid, just not a binary
         left/right choice, so we follow Tim's paper in not scoring it).
         Also returns None if next_hex isn't one of the junction candidates at all,
         which is a position tracking error.
@@ -991,21 +991,22 @@ class BaseHexLearner:
         "choice": next_hex,
         "probability": p_choice}.
         """
+        cur_hex, entry_hex = path[-1], (path[-2] if len(path) > 1 else None)
         candidates = self.junction_candidates(cur_hex, entry_hex)
         if candidates is None or next_hex == entry_hex or next_hex not in candidates:
             return None
-        probabilities = self.softmax_probabilities(cur_hex, candidates, context, sweeps, entry_hex)
+        probabilities = self.softmax_probabilities(path, candidates, context, sweeps)
         probability_by_neighbor = dict(zip(candidates, probabilities.tolist()))
 
         # The values the agent compared to get the probabilities (if the rat swept
         # down one of these ways, this is the value from the sweep)
         values = dict(zip(
-            candidates, self.retrieval.action_values(self, cur_hex, candidates, context, sweeps)
+            candidates, self.retrieval.action_values(self, path, candidates, context, sweeps)
         ))
 
         # The swept hex each value came from (only for moves where the retrieval
         # rule used a sweep, see RetrievalRule.credited_hexes)
-        credited = self.retrieval.credited_hexes(self, cur_hex, candidates, context, sweeps)
+        credited = self.retrieval.credited_hexes(self, path, candidates, context, sweeps)
         return {
             "candidates": candidates,
             "values": values,
@@ -1124,7 +1125,7 @@ class BaseHexLearner:
                 # What the rat was representing while at this hex
                 step_sweeps = trial_sweeps[step] if trial_sweeps is not None else None
                 probabilities = self.softmax_probabilities(
-                    cur_hex, candidates, context, step_sweeps, entry_hex
+                    path[: step + 1], candidates, context, step_sweeps
                 )
                 probability_by_neighbor = dict(zip(candidates, probabilities.tolist()))
                 p_choice = probability_by_neighbor[next_hex]
@@ -1278,7 +1279,7 @@ class BaseHexLearner:
     @classmethod
     def fit_choices_hierarchical(cls, sessions, rules=None, score_at="steps", covariates=None, groups=None,
                                  full_covariance=False, cross_validate=False, n_starts=8, seed=0, max_iterations=100,
-                                 tolerance=1e-3,
+                                 tolerance=1e-3, cross_validation_max_iterations=None,
                                  max_workers=None, checkpoint=None, verbose=False, **kwargs):
         """
         Fit the parameters that make the rat's hex-to-hex choices most likely, for many
@@ -1324,6 +1325,9 @@ class BaseHexLearner:
             max_iterations (int): The most EM iterations to run
             tolerance (float): Stop once the group parameters change by less than this
                 fraction between iterations (see fit_hierarchical)
+            cross_validation_max_iterations (int or None): The most EM iterations to run for
+                each cross validation refit (see fit_hierarchical). None (default) uses
+                max_iterations
             max_workers (int or None): How many sessions to fit at once, one process each.
                 None (default) uses one per core
             checkpoint (str, optional): A file to save the fit to after every EM iteration,
@@ -1380,6 +1384,7 @@ class BaseHexLearner:
             full_covariance=full_covariance,
             cross_validate=cross_validate,
             n_starts=n_starts, seed=seed, max_iterations=max_iterations, tolerance=tolerance,
+            cross_validation_max_iterations=cross_validation_max_iterations,
             max_workers=max_workers, checkpoint=checkpoint, verbose=verbose,
         )
 
@@ -1437,7 +1442,6 @@ class BaseHexLearner:
         """
         context = self.context_for_port(start_port)
         path = [start_hex]
-        visited = {start_hex}
         reward = None
 
         self.start_trial(context)
@@ -1450,9 +1454,8 @@ class BaseHexLearner:
         while path[-1] not in goal_hexes:
             prev_hex = path[-2] if len(path) > 1 else None
             cur_hex = path[-1]
-            next_hex = self.choose_action(cur_hex, context, visited, prev_hex)
+            next_hex = self.choose_action(path, context)
             path.append(next_hex)
-            visited.add(next_hex)
 
             # When the agent reaches a goal port, sample whether it gets rewarded
             # using that port's reward probability (always 0 if no reward_probs given)
@@ -1470,7 +1473,7 @@ class BaseHexLearner:
 
     #  Action selection
 
-    def choose_action(self, hex, context, visited, entry_hex=None):
+    def choose_action(self, path, context):
         """
         Pick the simulated agent's next hex by softmax over the value of each move.
 
@@ -1479,22 +1482,21 @@ class BaseHexLearner:
         in which case it can choose any neighbor).
 
         Parameters:
-            hex (int): The hex the agent is choosing from
+            path (list[int]): The agent's path so far this trial, ending at the hex it's
+                choosing from (path[-1])
             context (int or None): The value table to read
-            visited (set[int]): The hexes visited so far this trial
-            entry_hex (int or None): The hex the agent came from (None at the start of a trial)
 
         Returns:
             int: The hex the agent moves to
         """
-        neighbors = list(self.graph.neighbors(hex))
+        neighbors = list(self.graph.neighbors(path[-1]))
         if self.no_backtrack:
-            unvisited = [neighbor for neighbor in neighbors if neighbor not in visited]
+            unvisited = [neighbor for neighbor in neighbors if neighbor not in path]
             neighbors = unvisited or neighbors
-        probabilities = self.softmax_probabilities(hex, neighbors, context, entry_hex=entry_hex)
+        probabilities = self.softmax_probabilities(path, neighbors, context)
         return int(np.random.choice(neighbors, p=probabilities))
 
-    def softmax_probabilities(self, hex, neighbors, context, sweeps=None, entry_hex=None):
+    def softmax_probabilities(self, path, neighbors, context, sweeps=None):
         """
         Get the softmax probability of choosing each neighbor:
 
@@ -1511,29 +1513,30 @@ class BaseHexLearner:
         near 0 its choices are closer to random (apart from any choice rule bonuses).
 
         Parameters:
-            hex (int): The hex the agent is choosing from
+            path (list[int]): The agent's path so far this trial, ending at the hex it's
+                choosing from (path[-1]). The last two hexes are the state it's choosing
+                from (path[-2] is the hex it came from, the way it's facing), which the
+                choice rules need (e.g. PersistenceRule looks up the last move the rat made
+                from this state), and the retrieval rule uses the whole path to tell which
+                hexes are ahead of the rat (see ahead_of_rat)
             neighbors (list[int]): The hexes it could move to
             context (int or None): The value table to read from
             sweeps (list[list[int]] or list[int], optional): The sweeps the rat made
                 from this hex, or a single list of represented hexes (see RetrievalRule).
                 None if the rat didn't represent anything beyond its current location
-            entry_hex (int or None): The hex the agent came from (None at the start of a
-                trial). With `hex`, this is the state the agent is choosing from, which
-                the choice rules need (e.g. PersistenceRule looks up the last move the rat
-                made from this state)
 
         Returns:
             np.ndarray: One probability per neighbor, summing to 1
         """
-        values = self.retrieval.action_values(self, hex, neighbors, context, sweeps)
+        values = self.retrieval.action_values(self, path, neighbors, context, sweeps)
         scaled = self.beta * values
 
         # Add each choice rule's bonus. These bias the choice directly, so they aren't
         # scaled by beta (e.g. PersistenceRule adds `persistence` to the move the rat made
         # the last time it was in this state, and 0 to the others). For a directional
-        # learner, the state is this hex as entered from entry_hex, so at a junction it
-        # includes which way the agent came in
-        state = self.state_key(entry_hex, hex)
+        # learner, the state is this hex as entered from the hex before it, so at a
+        # junction it includes which way the agent came in
+        state = self.state_key(path[-2] if len(path) > 1 else None, path[-1])
         for rule in self.choice_rules:
             bonus = rule.bonus(self, context, state, neighbors)
             if bonus is not None:
@@ -1556,73 +1559,156 @@ class BaseHexLearner:
         """
         port = resolve_port(start_port)
         context = self.context_for_port(port)
-        entry_directions = self.bfs_entry_directions(port) if self.directional_states else None
+        entry_directions = (
+            {hex: [entered_from] for hex, entered_from in self.bfs_entry_directions(port).items()}
+            if self.directional_states else None
+        )
         return self.forward_hex_values(context, entry_directions)
 
-    def bfs_entry_directions(self, origin, prev_hex=None):
+    def bfs_entry_directions(self, origin):
         """
         Get the direction you'd enter each hex from if you kept walking straight out
-        from `origin` (a BFS outward from `origin`). `prev_hex` is the hex you just came
-        from (or None, e.g. at the port a trial starts from), and we don't walk back
-        through it, so hexes you can only reach by turning around aren't included.
+        from `origin` (a BFS outward from `origin`). `origin` itself is entered from None.
+
+        This is computed the first time it's needed for each origin, and cached until
+        the maze changes (so don't change the dict it returns).
 
         Returns:
             dict: {hex: the hex you'd enter it from}
         """
-        entry_from = {origin: prev_hex}
-        visited = {origin} | ({prev_hex} if prev_hex is not None else set())
+        if origin in self._entry_directions:
+            return self._entry_directions[origin]
+        entry_from = {origin: None}
         frontier = [origin]
         while frontier:
             next_frontier = []
             for hex in frontier:
                 for neighbor in self.graph.neighbors(hex):
-                    if neighbor not in visited:
-                        visited.add(neighbor)
+                    if neighbor not in entry_from:
                         entry_from[neighbor] = hex
                         next_frontier.append(neighbor)
             frontier = next_frontier
+        self._entry_directions[origin] = entry_from
         return entry_from
 
-    def resolve_snapshot_entry_directions(self, path, step_index):
+    def ahead_of_rat(self, path):
         """
-        Get the direction to read each hex's value in, {hex: prev_hex}, when the rat is
-        step_index steps into path (so it's at path[step_index]). Each source below
-        overwrites the ones before it:
-            1. Every hex: the direction you'd enter it walking out from where the
-               trial started (path[0])
-            2. Hexes ahead of the rat: the direction you'd enter it walking out from
-               where the rat is now, without turning around
-            3. Hexes the rat already went through this trial: the direction it
-               actually entered them from
-        The rat's real path has to win over 2, since once the rat has gone around a
-        loop, walking out from where it is now can reach hexes behind it the other
-        way around.
+        Get every hex ahead of the rat, which move it's down, and the direction to read
+        it in, when the rat has run `path` so far (so it's at path[-1], having come from
+        path[-2]).
+
+        Ahead of the rat is every hex it can walk to from here, facing the way it's
+        facing (so not back into the hex it came from), without crossing its trail: the
+        hexes it came through to get here since the last time it turned around (went
+        back into the hex it had just come from). So a hex behind the rat stays behind
+        it, even if we could get to it going forward around a loop. And when the rat
+        turns around, its trail starts over, so the hexes it came through are ahead of
+        it again.
+
+        We walk out from the rat one ring of hexes at a time (a BFS), so each hex is down
+        the move that gets to it in the fewest steps, and is read the way you'd walk into
+        it coming down that move. If more than one move gets to it in the same number of
+        steps, it's down each of them, read the way you'd walk into it down each one.
+
+        A choice and V(represented) both read hexes this way (see sweeps_along_move and
+        directions_from_rat).
+
+        This is computed the first time it's needed for each place the rat is (its hex,
+        the hex it came from, and its trail), and cached until the maze changes (so don't
+        change what it returns).
+
+        Returns:
+            dict: {hex: {move: the hex you'd enter it from coming down that move}}, where
+                a move is the neighbor of the rat it steps into. Hexes are in order of how
+                far out they are, and the rat's own hex isn't included
         """
-        start_directions = self.bfs_entry_directions(path[0])
-        cur_hex = path[step_index]
-        prev_hex = path[step_index - 1] if step_index > 0 else None
-        ahead = self.bfs_entry_directions(cur_hex, prev_hex)
-        # A hex entered more than once this trial keeps its most recent direction
-        experienced = {path[i]: (path[i - 1] if i > 0 else None) for i in range(step_index + 1)}
-        return {**start_directions, **ahead, **experienced}
+        cur_hex = path[-1]
+        prev_hex = path[-2] if len(path) > 1 else None
+        last_turn = max((i for i in range(1, len(path) - 1) if path[i - 1] == path[i + 1]), default=0)
+        blocked = frozenset({prev_hex, cur_hex, *path[last_turn:-1]})
+        key = (cur_hex, blocked)
+        if key in self._entry_directions:
+            return self._entry_directions[key]
+
+        # Ring 1 is the moves themselves
+        ahead = {
+            neighbor: {neighbor: cur_hex}
+            for neighbor in self.graph.neighbors(cur_hex) if neighbor not in blocked
+        }
+        frontier = list(ahead)
+        while frontier:
+            # The next ring: every hex next to this ring that we haven't reached yet,
+            # down every move that gets to it from this ring
+            next_ring = {}
+            for hex in frontier:
+                for neighbor in self.graph.neighbors(hex):
+                    if neighbor in blocked or neighbor in ahead:
+                        continue
+                    moves = next_ring.setdefault(neighbor, {})
+                    for move in ahead[hex]:
+                        moves.setdefault(move, hex)
+            ahead.update(next_ring)
+            frontier = list(next_ring)
+
+        self._entry_directions[key] = ahead
+        return ahead
+
+    def directions_from_rat(self, path):
+        """
+        Get the direction(s) to read each hex's value in, {hex: [prev_hex, ...]}, when the
+        rat has run `path` so far: each hex is read the way it was last seen ahead of the
+        rat (see ahead_of_rat). So:
+            - Everything ahead of the rat is read walking out from it (a hex the same
+              number of steps down two moves is read both ways, and takes the max)
+            - A hex the rat went through is read the way the rat entered it (it was
+              the rat's own hex then), until the rat turns back around to face it
+            - A hex behind the rat that it never went through is read the way it
+              looked from the rat the last time it was ahead of it
+        At the start of a trial, every hex is ahead of the rat (read walking out from
+        where the trial starts), so every hex has a direction.
+
+        This is computed the first time it's needed for each path, building on the path
+        one step shorter, and cached until the maze changes (so don't change what it
+        returns).
+        """
+        key = tuple(path)
+        if key in self._directions_from_rat:
+            return self._directions_from_rat[key]
+
+        # Start from the directions one step earlier, and update what's ahead of the rat now
+        directions = dict(self.directions_from_rat(path[:-1])) if len(path) > 1 else {}
+        for hex, moves in self.ahead_of_rat(path).items():
+            directions[hex] = list(dict.fromkeys(moves.values()))
+        # The rat's own hex is read the way it came in. If it "came in" from a hex that
+        # isn't a neighbor (a tracking error), that isn't a direction we have a value for,
+        # so it keeps the direction it had
+        prev_hex = path[-2] if len(path) > 1 else None
+        if prev_hex is None or self.graph.has_edge(prev_hex, path[-1]):
+            directions[path[-1]] = [prev_hex]
+
+        self._directions_from_rat[key] = directions
+        return directions
 
     def plot_entry_directions(self, path, step_index, ax=None, **plot_kwargs):
         """
         Plot which direction each hex's value is read in when the rat is step_index
-        steps into path (see resolve_snapshot_entry_directions). Each hex gets a gray
+        steps into path (see directions_from_rat). Each hex gets a gray
         arrow from the hex it's read as entered from. The rat is drawn where it is
         (path[step_index]), and its path so far is drawn in black on top, so every hex
-        it already went through should have a black arrow right on top of its gray one
-        (only hexes it hasn't been to yet should have just a gray arrow).
+        behind the rat that it already went through should have a black arrow right on
+        top of its gray one. A hex the rat went through but is now heading back toward
+        (it turned around) is ahead of it, so its gray arrow points the way the rat is
+        heading now.
 
         This only matters for directional_states=True (with directional_states=False,
         each hex only has one state).
         """
-        entry_directions = self.resolve_snapshot_entry_directions(path, step_index)
+        entry_directions = self.directions_from_rat(path[: step_index + 1])
         arrows = {}
-        for hex, prev_hex in entry_directions.items():
-            if prev_hex is not None:
-                arrows.setdefault(prev_hex, []).append(hex)
+        for hex, entered_from in entry_directions.items():
+            for prev_hex in entered_from:
+                if prev_hex is not None:
+                    arrows.setdefault(prev_hex, []).append(hex)
 
         return plot_hex_maze(
             self.graph,
@@ -1637,9 +1723,10 @@ class BaseHexLearner:
     def forward_hex_values(self, context, entry_directions):
         """
         Get the value of each hex, {hex: value}, in a context, reading each hex in the
-        direction given by entry_directions ({hex: prev_hex}, see
-        resolve_snapshot_entry_directions). With directional_states=False there's only
-        one state per hex, so the directions don't matter and we just read V[context].
+        direction(s) given by entry_directions ({hex: [prev_hex, ...]}, see
+        directions_from_rat), and taking the max if there's more than one. With
+        directional_states=False there's only one state per hex, so the directions don't
+        matter and we just read V[context].
         """
         if not self.directional_states:
             return {hex: self.V[context][hex] for hex in self.graph.nodes()}
@@ -1647,7 +1734,7 @@ class BaseHexLearner:
         # show its prior
         return {
             hex: (
-                self.V[context][(entry_directions[hex], hex)]
+                max(self.V[context][(prev_hex, hex)] for prev_hex in entry_directions[hex])
                 if hex in entry_directions
                 else self.prior_for_state(context, self.state_key(None, hex))
             )
@@ -1659,9 +1746,9 @@ class BaseHexLearner:
         Get a snapshot of the values when the rat is step_index steps into path: the
         rat's hex (path[step_index]), how far along the path that is, the direction each
         hex is read in, and the {hex: value} map for each context (see
-        resolve_snapshot_entry_directions).
+        directions_from_rat).
         """
-        entry_directions = self.resolve_snapshot_entry_directions(path, step_index)
+        entry_directions = self.directions_from_rat(path[: step_index + 1])
         return {
             "state": path[step_index],
             "step": step_index,
@@ -1785,7 +1872,7 @@ class BaseHexLearner:
                 marker only on the panel for the trial's own context. A directional learner
                 only has a single context, so instead the two panels show the values and
                 the entry directions used to read them (see
-                resolve_snapshot_entry_directions). `start_port` and `ax` are ignored
+                directions_from_rat). `start_port` and `ax` are ignored
                 in this mode.
             show_updates (bool): If True (default), outline whichever hex(es) actually had
                 their value change on this event (see UpdateEvent.changed), in the event's
@@ -1910,10 +1997,9 @@ class BaseHexLearner:
             junction_infos = {}
 
             def note_junction_choice(step):
-                entry = path[step - 1] if step > 0 else None
                 sweeps = trial_sweeps[step] if trial_sweeps is not None else None
                 junction_infos[step] = self.junction_choice_info(
-                    path[step], entry, path[step + 1], context, sweeps
+                    path[: step + 1], path[step + 1], context, sweeps
                 )
 
             history = self.learn_path(
@@ -2148,15 +2234,16 @@ class BaseHexLearner:
 
         def draw_entry_directions(panel_ax, frame):
             """Draw which direction each hex's value is read in: a gray arrow from the
-            hex it would be entered from (see resolve_snapshot_entry_directions), with
-            the rat's path so far this trial drawn on top in black. Hexes the rat has
-            already visited show the real direction it entered from, and the rest are
-            guessed by walking outward from where the rat is now."""
+            hex it would be entered from (see directions_from_rat), with the rat's path
+            so far this trial drawn on top in black. Hexes ahead of the rat point the way
+            you'd walk out from it, and hexes behind it point the way they were last seen
+            ahead of it (for hexes it went through, the way it entered them)."""
             panel_ax.clear()
             arrows = {}
             for hex, entered_from in frame["entry_directions"].items():
-                if entered_from is not None:
-                    arrows.setdefault(entered_from, []).append(hex)
+                for prev_hex in entered_from:
+                    if prev_hex is not None:
+                        arrows.setdefault(prev_hex, []).append(hex)
             plot_hex_maze(
                 frame["graph"],
                 arrows=arrows,

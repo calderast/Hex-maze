@@ -16,7 +16,10 @@ tells us which move the sweep was evaluating (if the rat sweeps down both
 arms of a junction, that's two separate sweeps).
 
 For a directional learner, each swept hex is read in the direction the sweep
-arrived at it from (the hex before it in that same sweep).
+arrived at it from (the hex before it in that same sweep). If we only have the hexes
+the rat represented (not split into sweeps), each one is read from the rat's point of
+view, the same way value_timeseries reads V(represented) (see
+BaseHexLearner.ahead_of_rat), so a choice and V(represented) can't disagree.
 
 By default, a choice only uses what the rat represented while at the hex it's choosing
 from. To also use what it represented on the way there (e.g. the last 3 hexes, or the
@@ -44,9 +47,9 @@ def pool_sweeps(swept_hexes, window):
 
     Each hex gets one list of every hex represented at it and at the hexes before it in
     the window, in the order they were represented. Repeats are kept (a hex represented
-    over and over shows up over and over). The retrieval rules use the maze to decide
-    which move each represented hex belongs to (see sweeps_along_move), and hexes behind
-    the rat don't count for any move.
+    over and over shows up over and over). The retrieval rules decide which move each
+    represented hex belongs to from where the rat is when it chooses (see
+    sweeps_along_move), and hexes behind the rat don't count for any move.
 
     A learner with sweep_window set does this for us (in choice_nll and animate_learning),
     so we always pass in the sweeps as recorded.
@@ -113,13 +116,14 @@ class RetrievalRule:
     # A rule that doesn't credit any hex leaves this as None.
     credit_label = None
 
-    def action_values(self, learner, hex, neighbors, context, sweeps):
+    def action_values(self, learner, path, neighbors, context, sweeps):
         """
         Get the value of each possible move.
 
         Parameters:
             learner (BaseHexLearner): The learner making the choice
-            hex (int): The hex the agent is choosing from
+            path (list[int]): The rat's path so far this trial, ending at the hex it's
+                choosing from (path[-1])
             neighbors (list[int]): The hexes it could move to
             context (int or None): The value table to read from
             sweeps (list[list[int]] or list[int] or None): The sweeps the rat made
@@ -131,7 +135,7 @@ class RetrievalRule:
         """
         raise NotImplementedError
 
-    def credited_hexes(self, learner, hex, neighbors, context, sweeps):
+    def credited_hexes(self, learner, path, neighbors, context, sweeps):
         """
         Get the represented hex that each move's value came from.
 
@@ -141,7 +145,8 @@ class RetrievalRule:
 
         Parameters:
             learner (BaseHexLearner): The learner making the choice
-            hex (int): The hex the agent is choosing from
+            path (list[int]): The rat's path so far this trial, ending at the hex it's
+                choosing from (path[-1])
             neighbors (list[int]): The hexes it could move to
             context (int or None): The value table to read from
             sweeps (list[list[int]] or list[int] or None): The sweeps the rat made
@@ -162,32 +167,14 @@ class LocalRetrieval(RetrievalRule):
     values next to its current location.
     """
 
-    def action_values(self, learner, hex, neighbors, context, sweeps):
+    def action_values(self, learner, path, neighbors, context, sweeps):
+        hex = path[-1]
         return np.array(
             [learner.V[context][learner.state_key(hex, neighbor)] for neighbor in neighbors]
         )
 
 
-def steps_out_to(beyond, neighbor, swept):
-    """
-    Count how many hexes out from a move a hex is.
-
-    Parameters:
-        beyond (dict): {hex: the hex it is entered from}, walking out from the move
-        neighbor (int): The hex this move steps into
-        swept (int): The hex to measure
-
-    Returns:
-        int: Number of steps from `neighbor` out to `swept`
-    """
-    steps = 0
-    while swept != neighbor:
-        swept = beyond[swept]
-        steps += 1
-    return steps
-
-
-def sweeps_along_move(learner, sweeps, hex, neighbor):
+def sweeps_along_move(learner, sweeps, path, neighbor):
     """
     Get the hexes the rat swept to down one move, as (hex, the hex it was reached from).
 
@@ -195,19 +182,22 @@ def sweeps_along_move(learner, sweeps, hex, neighbor):
     with. If a sweep skips hexes, we fill in the direction it arrived from by
     walking out from the last hex it did hit.
 
-    If sweeps are given as a single list of every represented hex, we use the maze
-    to decide which move each hex belongs to: a hex counts for this move if you can
-    reach it by taking this move and continuing outward without backtracking past
-    the rat. This leaves out the rat's own hex and the hexes behind it, and the
-    remaining hexes are sorted by how far out they are. A hex reachable either way
-    (e.g. if the 2 paths reconnect later) counts for both moves.
+    If sweeps are given as a single list of every represented hex, we decide which move
+    each hex belongs to, and which way to read it, from the rat's point of view (see
+    BaseHexLearner.ahead_of_rat, which value_timeseries uses for V(represented) too):
+    walking out from the rat, the way it's facing and without crossing its trail, a hex
+    belongs to the move that gets to it in the fewest steps (or to each move, if more
+    than one gets there in the same number), read the way you'd walk into it coming down
+    this move. This leaves out the rat's own hex and the hexes behind it, and the
+    remaining hexes are sorted by how far out they are.
 
     Parameters:
         learner (BaseHexLearner): The learner making the choice
         sweeps (list[list[int]] or list[int] or None): The sweeps the rat made from
-            `hex`, each a list of hexes in the order they were represented, or
+            path[-1], each a list of hexes in the order they were represented, or
             a single list of hexes in the order they were represented
-        hex (int): The hex the rat is choosing from
+        path (list[int]): The rat's path so far this trial, ending at the hex it's
+            choosing from (path[-1])
         neighbor (int): The hex this move would step into
 
     Returns:
@@ -219,13 +209,14 @@ def sweeps_along_move(learner, sweeps, hex, neighbor):
 
     # A single list of represented hexes (not split into sweeps)
     if not isinstance(sweeps[0], (list, tuple, set)):
-        beyond = learner.bfs_entry_directions(neighbor, prev_hex=hex)
+        # The represented hexes down this move, nearest first (ahead_of_rat goes out
+        # one ring at a time), each read the way you'd walk into it down this move
+        represented = set(sweeps)
         reached = [
-            (represented, beyond[represented])
-            for represented in dict.fromkeys(sweeps)   # keep first appearance, drop repeats
-            if represented in beyond
+            (hex, moves[neighbor])
+            for hex, moves in learner.ahead_of_rat(path).items()
+            if hex in represented and neighbor in moves
         ]
-        reached.sort(key=lambda pair: steps_out_to(beyond, neighbor, pair[0]))
         return [reached] if reached else []
 
     along = []
@@ -234,7 +225,7 @@ def sweeps_along_move(learner, sweeps, hex, neighbor):
             continue
 
         reached = []
-        previous = hex
+        previous = path[-1]
         for swept in sweep:
             # Skip barrier hexes (no value to read) and repeats of the same hex
             if swept not in learner.graph or swept == previous:
@@ -271,10 +262,11 @@ class BestSweptRetrieval(RetrievalRule):
 
     credit_label = "best swept-to hex"
 
-    def action_values(self, learner, hex, neighbors, context, sweeps):
+    def action_values(self, learner, path, neighbors, context, sweeps):
+        hex = path[-1]
         values = []
         for neighbor in neighbors:
-            along = sweeps_along_move(learner, sweeps, hex, neighbor)
+            along = sweeps_along_move(learner, sweeps, path, neighbor)
             if along:
                 values.append(max(
                     learner.V[context][learner.state_key(reached_from, swept)]
@@ -284,10 +276,10 @@ class BestSweptRetrieval(RetrievalRule):
                 values.append(learner.V[context][learner.state_key(hex, neighbor)])
         return np.array(values)
 
-    def credited_hexes(self, learner, hex, neighbors, context, sweeps):
+    def credited_hexes(self, learner, path, neighbors, context, sweeps):
         credited = {}
         for neighbor in neighbors:
-            along = sweeps_along_move(learner, sweeps, hex, neighbor)
+            along = sweeps_along_move(learner, sweeps, path, neighbor)
             reached = [pair for sweep in along for pair in sweep]
             if reached:
                 swept, reached_from = max(
@@ -312,10 +304,11 @@ class BestSweptOrCachedRetrieval(RetrievalRule):
 
     credit_label = "swept-to hex that beat the value the rat already had"
 
-    def action_values(self, learner, hex, neighbors, context, sweeps):
+    def action_values(self, learner, path, neighbors, context, sweeps):
+        hex = path[-1]
         values = []
         for neighbor in neighbors:
-            along = sweeps_along_move(learner, sweeps, hex, neighbor)
+            along = sweeps_along_move(learner, sweeps, path, neighbor)
             cached = learner.V[context][learner.state_key(hex, neighbor)]
             values.append(max(
                 [cached] + [
@@ -325,10 +318,11 @@ class BestSweptOrCachedRetrieval(RetrievalRule):
             ))
         return np.array(values)
 
-    def credited_hexes(self, learner, hex, neighbors, context, sweeps):
+    def credited_hexes(self, learner, path, neighbors, context, sweeps):
+        hex = path[-1]
         credited = {}
         for neighbor in neighbors:
-            along = sweeps_along_move(learner, sweeps, hex, neighbor)
+            along = sweeps_along_move(learner, sweeps, path, neighbor)
             reached = [pair for sweep in along for pair in sweep]
             if not reached:
                 continue
@@ -357,10 +351,11 @@ class FurthestSweptRetrieval(RetrievalRule):
 
     credit_label = "furthest swept-to hex"
 
-    def action_values(self, learner, hex, neighbors, context, sweeps):
+    def action_values(self, learner, path, neighbors, context, sweeps):
+        hex = path[-1]
         values = []
         for neighbor in neighbors:
-            along = sweeps_along_move(learner, sweeps, hex, neighbor)
+            along = sweeps_along_move(learner, sweeps, path, neighbor)
             if along:
                 # The last hex of each sweep down this way, paired with the hex it
                 # was reached from
@@ -373,10 +368,10 @@ class FurthestSweptRetrieval(RetrievalRule):
                 values.append(learner.V[context][learner.state_key(hex, neighbor)])
         return np.array(values)
 
-    def credited_hexes(self, learner, hex, neighbors, context, sweeps):
+    def credited_hexes(self, learner, path, neighbors, context, sweeps):
         credited = {}
         for neighbor in neighbors:
-            along = sweeps_along_move(learner, sweeps, hex, neighbor)
+            along = sweeps_along_move(learner, sweeps, path, neighbor)
             endings = [sweep[-1] for sweep in along]
             if endings:
                 swept, reached_from = max(

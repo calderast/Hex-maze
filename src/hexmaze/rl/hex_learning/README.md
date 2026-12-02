@@ -112,6 +112,16 @@ the sweeps the rat made at each hex of each trial's path.
 
 A move with no sweeps down it gets the value of the hex it steps into.
 
+Which way each swept hex is read (for a directional learner), and which move it's down:
+- **Sweeps split into separate sweeps** (each a list of hexes, in order): a sweep is down the move it starts with,
+  and each hex is read the way the sweep came into it.
+- **A single list of represented hexes**: from the rat's point of view (`ahead_of_rat`). Walking out from the rat,
+  the way it's facing, without crossing its trail (the hexes it came through since it last turned around), each
+  hex is down the move that gets to it in the fewest steps, and is read the way we walk into it coming down that
+  move. A hex the same number of steps down both moves is down both, read a different way for each. Hexes behind
+  the rat aren't down any move. `value_timeseries` reads V(represented) the same way (`directions_from_rat`), taking
+  the max for a hex that's down both moves.
+
 By default, a choice only uses what the rat represented while at the hex it's choosing from. To also use what it
 represented on the way there, set `sweep_window` (and pass in the sweeps as recorded):
 
