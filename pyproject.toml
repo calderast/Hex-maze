@@ -22,12 +22,8 @@ dependencies = [
     "matplotlib",
     "numpy>=2.0.0",
     "pandas",
-    "scipy",
     "tqdm",
 ]
-
-[project.optional-dependencies]
-test = ["pytest"]
 
 [project.urls]
 "Homepage" = "https://github.com/calderast/Hex-maze"
