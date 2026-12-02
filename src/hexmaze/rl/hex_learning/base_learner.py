@@ -57,8 +57,7 @@ from ...utils import create_empty_hex_maze, maze_to_graph
 from ...core import get_safe_hex_distance, get_pairwise_distance_matrix, get_critical_choice_points
 from ...utils import REWARD_PORTS, resolve_port
 from ...plotting import plot_hex_maze
-from ..fitting import bic, fit_from_starts
-from ..hierarchical import fit_hierarchical
+from ..fitting import bic, fit_from_starts, fit_hierarchical
 from .retrieval_rules import LocalRetrieval, pool_sweeps
 
 
@@ -165,8 +164,10 @@ class BaseHexLearner:
 
     # The parameters every learner has, no matter which update rules it uses:
     # {name: (first starting value for fit_choices, kind)}. Each update rule and choice
-    # rule adds its own (see UpdateRule.FIT_PARAMS and ChoiceRule.FIT_PARAMS)
-    FIT_PARAMS = {"gamma": (0.9, "unit"), "beta": (2.0, "positive")}
+    # rule adds its own (see UpdateRule.FIT_PARAMS and ChoiceRule.FIT_PARAMS). The
+    # starting values are about where the rats' fits end up (the median across sessions
+    # of the rats' hierarchical fits), so fits start close to where they're going
+    FIT_PARAMS = {"gamma": (0.95, "unit"), "beta": (5.0, "positive")}
 
     def __init__(
         self,
@@ -1284,7 +1285,7 @@ class BaseHexLearner:
         """
         Fit the parameters that make the rat's hex-to-hex choices most likely, for many
         sessions at once, hierarchically (like the Daw lab's em package, see
-        hierarchical.py).
+        fitting/hierarchical.py).
 
         Each session gets its own parameters, but they're all drawn from one group
         distribution, which we fit too. So a parameter a session can't pin down on its

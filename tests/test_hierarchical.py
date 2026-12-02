@@ -1,5 +1,5 @@
 """
-Check our hierarchical fitting (src/hexmaze/rl/hierarchical.py).
+Check our hierarchical fitting (src/hexmaze/rl/fitting/hierarchical.py).
 
 Replicating the Daw lab's em package: the reference answers in em_reference/ are from em
 (Julia), and come with em-jax (https://github.com/ndawlab/em-jax, see em_reference/README.md).
@@ -17,6 +17,8 @@ What we added on top of em (em has nothing to check these against):
                                                       and cross validating within each rat
     test_category_covariates                          text covariates (e.g. session type)
     test_checkpoint_*                                 picking up a fit that stopped partway
+    test_first_iteration_keeps_every_start            the starting points saved from the first iteration are the
+                                                      ones the fit used, and the session's fit is the best of them
     test_fit_choices_hierarchical_with_groups         the hex learners hooking up to EM, with groups
 
 Run with: pytest tests/
@@ -32,7 +34,7 @@ from scipy.special import expit, logit, ndtr
 
 from hexmaze import create_empty_hex_maze
 from hexmaze.rl import HexMazeTDLearner
-from hexmaze.rl.hierarchical import _SessionPosterior, _design_matrix, _fit_session, fit_hierarchical
+from hexmaze.rl.fitting.hierarchical import _SessionPosterior, _design_matrix, _fit_session, fit_hierarchical
 
 EM_REFERENCE = Path(__file__).parent / "em_reference"
 
@@ -243,6 +245,24 @@ def test_checkpoint_of_finished_fit_is_returned(tmp_path):
         assert again.ibic == first.ibic
         np.testing.assert_allclose(again.group_effects, first.group_effects)
         assert again.session_values.keys() == first.session_values.keys()
+
+
+def test_first_iteration_keeps_every_start():
+    # The first EM iteration fits each session from several starting points and keeps the best one. Stopping after
+    # that iteration, each session's parameters should be the ones its best starting point (the lowest objective)
+    # ended up at, and its first starting point should be the starting values we gave
+    subjects = load_subjects("reference_data_5_subjects.csv")
+    start_values = expit([1.0, 0.0])
+    fit = fit_hierarchical(subjects, start_values=start_values, kinds=KINDS, n_starts=3, max_iterations=1,
+                           max_workers=1)
+
+    assert fit.first_iteration_starts.keys() == subjects.keys()
+    # Loop through subjects to check each one's starting points against its fit
+    for subject, starts in fit.first_iteration_starts.items():
+        assert len(starts) == 3
+        np.testing.assert_allclose(starts[0]["start"], start_values)
+        best = min(starts, key=lambda start: start["objective"])
+        np.testing.assert_allclose(fit.session_values[subject], best["values"])
 
 
 def test_fit_choices_hierarchical_with_groups():

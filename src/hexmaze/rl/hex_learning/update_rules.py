@@ -65,7 +65,8 @@ class UpdateRule:
     fit_choices knows what to fit: {name: (first starting value, kind)}, where kind
     is "unit" for a parameter between 0 and 1, "positive" for one above 0, or "real"
     for any number (see fit_from_starts). A new rule just has to list its own
-    parameters to be fittable.
+    parameters to be fittable. The starting values are about where the rats' fits end
+    up (see BaseHexLearner.FIT_PARAMS).
     """
 
     FIT_PARAMS = {}
@@ -147,7 +148,7 @@ class TDLambdaRule(UpdateRule):
 
     DEFAULT_ALPHA = 0.3
     DEFAULT_LAM = 0.0
-    FIT_PARAMS = {"alpha": (0.3, "unit"), "lam": (0.3, "unit")}
+    FIT_PARAMS = {"alpha": (0.1, "unit"), "lam": (0.9, "unit")}
 
     def _alpha(self, learner):
         """Get the learning rate from the learner (or the default)."""
@@ -347,7 +348,7 @@ class ModelBasedRule(UpdateRule):
     DEFAULT_GAMMA_MB = 0.9
     DEFAULT_A_T = 0.1
     DEFAULT_A_MB = 0.1
-    FIT_PARAMS = {"gamma_mb": (0.9, "unit"), "a_T": (0.1, "unit"), "a_mb": (0.1, "unit")}
+    FIT_PARAMS = {"gamma_mb": (0.97, "unit"), "a_T": (0.95, "unit"), "a_mb": (0.05, "unit")}
 
     def __init__(self):
         self.T = {}   # {port: {state: T(port, state)}}, persists across trials
@@ -543,7 +544,7 @@ class SWRRule(UpdateRule):
     """
 
     DEFAULT_A_SWR = 0.1
-    FIT_PARAMS = {"a_swr": (0.1, "unit")}
+    FIT_PARAMS = {"a_swr": (0.05, "unit")}
 
     def _a_swr(self, learner):
         """Get the learning rate for replayed hexes from the learner (or the default)."""

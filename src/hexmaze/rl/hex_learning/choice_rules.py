@@ -110,7 +110,7 @@ class PersistenceRule(ChoiceRule):
     """
 
     DEFAULT_PERSISTENCE = 0.0
-    FIT_PARAMS = {"persistence": (1.0, "real")}
+    FIT_PARAMS = {"persistence": (1.5, "real")}
 
     def on_reset(self, learner):
         # {(value table, state): the hex the rat moved to the last time it was in that state}

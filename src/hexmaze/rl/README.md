@@ -18,8 +18,10 @@ hexmaze/rl/
 │   ├── bayesian.py              # BayesianPortLearner
 │   ├── hidden_state.py          # HiddenStatePortLearner
 │   └── bayesian_hidden_state.py # BayesianHiddenStatePortLearner (in progress)
-├── fitting.py           # fit_from_starts (how every learner fits its parameters), fit_many
-└── hierarchical.py      # fit_hierarchical (fit many sessions at once, hierarchically)
+└── fitting/
+    ├── optimize.py      # fit_from_starts (how every learner fits its parameters), bic, fit_many
+    ├── hierarchical.py  # fit_hierarchical (fit many sessions at once, hierarchically)
+    └── saving.py        # save_hierarchical_fit, load_hierarchical_fit (save a fit as plain CSV and JSON files)
 ```
 
 ## Port value learning
@@ -100,6 +102,12 @@ goal-conditioned (one value per hex, with a separate table per start port). Use 
 
 `fit_many(jobs)` fits a dict of models in parallel. Sessions with barrier changes are handled by passing
 `mazes` and `trials_per_block` to any of the methods above.
+
+`save_hierarchical_fit(folder, fits, sessions=...)` saves a hierarchical fit (from `fit_choices_hierarchical`) as
+plain CSV and JSON files: each group's iBIC and group distribution, each session's parameters and how well it pins
+them down (from its Hessian), the starting points, the EM history, the probability of every scored choice, and which
+code and data made the fit. `load_hierarchical_fit(folder)` loads it back as DataFrames. See
+`fitting/saving.py` for what's in each file.
 
 ## Quick start
 

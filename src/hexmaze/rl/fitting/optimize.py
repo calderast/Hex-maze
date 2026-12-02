@@ -1,5 +1,5 @@
 """
-fitting.py
+optimize.py
 
 How every learner fits its parameters (fit_from_starts), and how to fit many hex
 learners at once (fit_many).
@@ -10,7 +10,9 @@ fit_from_starts fits parameters the way the Daw lab's em package does:
   parameters above 0 ("positive") are fit as their log, and parameters that can be any
   number ("real", e.g. a regression weight) are fit as they are.
 - The likelihood can have more than one local optimum, so we fit from several starting
-  points (the given starting values, then random ones) and keep the best fit.
+  points (the given starting values, then random ones) and keep the best fit. The random
+  ones are drawn in the unbounded numbers too, so they can start near 0 or 1 (where many
+  fits end up), not just in the middle of the range.
 
 Fitting one hex learner means walking through the session a few hundred times, so
 fitting a whole grid of models one by one is slow. None of the fits depend on each
@@ -38,8 +40,12 @@ def _unchanged(value):
 _TO_UNBOUNDED = {"unit": logit, "positive": np.log, "real": _unchanged}
 _FROM_UNBOUNDED = {"unit": expit, "positive": np.exp, "real": _unchanged}
 
-# The range the random starting points are drawn from, for each kind of parameter
-_RANDOM_START_RANGE = {"unit": (0.05, 0.95), "positive": (0.5, 30.0), "real": (-2.0, 2.0)}
+# The range the random starting points are drawn from (uniformly, in the optimizer's
+# unbounded numbers), for each kind of parameter: 0.005 to 0.995 for a parameter
+# between 0 and 1, 1 to 50 for a parameter above 0 (spread evenly on a log scale), and
+# -3 to 3 for a parameter that can be any number
+_RANDOM_START_RANGE = {"unit": (logit(0.005), logit(0.995)), "positive": (np.log(1.0), np.log(50.0)),
+                       "real": (-3.0, 3.0)}
 
 
 def _to_unbounded(values, kinds):
@@ -71,7 +77,10 @@ def _minimize_from(job):
     objective, x0 = job
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return minimize(objective, x0=x0, method="L-BFGS-B")
+        result = minimize(objective, x0=x0, method="L-BFGS-B")
+    # Keep where it started, so we can compare the starting points
+    result.x0 = np.asarray(x0, dtype=float)
+    return result
 
 
 def fit_from_starts(objective, start_values, kinds, n_starts=8, seed=0, max_workers=1):
@@ -94,12 +103,12 @@ def fit_from_starts(objective, start_values, kinds, n_starts=8, seed=0, max_work
     Returns:
         tuple: (the best parameter values, the scipy OptimizeResult for the best starting
             point, the OptimizeResult for every starting point). Note an OptimizeResult's
-            x is in the optimizer's unbounded numbers
+            x is in the optimizer's unbounded numbers, and so is x0 (where it started)
     """
     rng = np.random.default_rng(seed)
     starts = [_to_unbounded(start_values, kinds)]
     for _ in range(n_starts - 1):
-        starts.append(_to_unbounded([rng.uniform(*_RANDOM_START_RANGE[kind]) for kind in kinds], kinds))
+        starts.append([rng.uniform(*_RANDOM_START_RANGE[kind]) for kind in kinds])
 
     jobs = [(_UnboundedObjective(objective, kinds), x0) for x0 in starts]
     if max_workers == 1 or len(jobs) == 1:

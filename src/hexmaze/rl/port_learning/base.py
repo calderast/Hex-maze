@@ -193,7 +193,7 @@ class PortLearner:
     def fit_rewards(cls, ports, rewards, n_starts=8, seed=0, **settings):
         """
         Fit the learner's FIT_PARAMS (e.g. alpha and decay) to maximize the likelihood of a
-        reward sequence (see reward_nll). See fit_from_starts (in rl/fitting.py) for how the fit works.
+        reward sequence (see reward_nll). See fit_from_starts (in rl/fitting/optimize.py) for how the fit works.
 
         Parameters:
             ports (list of int or str): Port the rat ran to on each trial.
@@ -206,7 +206,7 @@ class PortLearner:
         Returns:
             The fitted learner, with attributes (a trailing _ means the fit set it, as in scikit-learn):
                 - reward_nll_    : NLL at the best fit
-                - reward_bic_    : BIC (see bic in rl/fitting.py)
+                - reward_bic_    : BIC (see bic in rl/fitting/optimize.py)
                 - reward_result_ : scipy OptimizeResult for the best starting point
                 - reward_results_: the OptimizeResult from every starting point
         """
@@ -222,7 +222,7 @@ class PortLearner:
     def fit_choices(cls, ports, rewards, n_starts=8, seed=0, **settings):
         """
         Fit the learner's FIT_PARAMS and beta (inverse temperature) to maximize the likelihood
-        of the rat's port choices (see choice_nll). See fit_from_starts (in rl/fitting.py) for
+        of the rat's port choices (see choice_nll). See fit_from_starts (in rl/fitting/optimize.py) for
         how the fit works.
 
         Parameters:
@@ -236,7 +236,7 @@ class PortLearner:
         Returns:
             The fitted learner, with attributes (a trailing _ means the fit set it, as in scikit-learn):
                 - choice_nll_    : NLL at the best fit
-                - choice_bic_    : BIC (see bic in rl/fitting.py)
+                - choice_bic_    : BIC (see bic in rl/fitting/optimize.py)
                 - choice_result_ : scipy OptimizeResult for the best starting point
                 - choice_results_: the OptimizeResult from every starting point
         """

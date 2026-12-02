@@ -214,7 +214,7 @@ for state in hs.get_state_posteriors():
 ## Model Comparison with BIC
 
 Each model's free parameters are fit by minimizing negative log-likelihood (NLL) over the port visit / reward sequence.
-The fit works the same way as the hex learners' (see `fit_from_starts` in `rl/fitting.py`): each parameter is fit as
+The fit works the same way as the hex learners' (see `fit_from_starts` in `rl/fitting/optimize.py`): each parameter is fit as
 an unbounded number (the logit of a parameter between 0 and 1, and the log of one above 0), from `n_starts=8`
 starting points, keeping the best fit (the likelihood can have more than one local optimum).
 

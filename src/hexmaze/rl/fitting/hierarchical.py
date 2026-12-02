@@ -80,7 +80,7 @@ where the log marginal likelihood (how likely the data is given the group distri
 integrating over each session's parameters) comes from the same Laplace approximation.
 Lower is better. The group parameters are the effects and Sigma (so with no covariates
 and a diagonal Sigma, a mean and a spread for each fitted parameter). With groups, add up
-every group's iBIC. Note this iBIC is half the scale of BIC (bic in fitting.py), so don't
+every group's iBIC. Note this iBIC is half the scale of BIC (bic in optimize.py), so don't
 compare the two. (Huys et al. 2011 use -2 * log marginal likelihood, and the total number
 of choices instead of the number of sessions.)
 
@@ -124,7 +124,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import t as t_distribution
 
-from .fitting import _FROM_UNBOUNDED, _from_unbounded, _to_unbounded, fit_from_starts
+from .optimize import _FROM_UNBOUNDED, _from_unbounded, _to_unbounded, fit_from_starts
 
 __all__ = ["fit_hierarchical", "HierarchicalFit"]
 
@@ -231,10 +231,24 @@ class HierarchicalFit:
         held_out_nll (dict or None): With cross_validate, {session key: -log p(the
             session's data | the group distribution fit without it)} (lower is better, see
             the module docstring). None without cross_validate
+        session_hessian (dict): {session key: the Hessian of NLL - log N(x; mu, Sigma) at the
+            session's MAP}, in unbounded numbers. Its inverse is the session's posterior
+            covariance (the Laplace approximation), so it says how well the session pins
+            down each parameter, and which parameters trade off
+        hessian_clipped (dict): {session key: whether its Hessian wasn't positive definite, so
+            we clipped its eigenvalues (see _fit_session)}
+        first_iteration_starts (dict or None): {session key: one dict per starting point on
+            the first EM iteration (the only one with several), with where it started and
+            ended up (normal units), the objective it reached (NLL - log N(x; mu, Sigma)),
+            whether the optimizer converged, and how many times it evaluated the objective}.
+            The session's MAP on that iteration is the starting point with the lowest
+            objective, so starting points that end up at different objectives mean the
+            likelihood has local optima. None for a fit picked up from a checkpoint that
+            doesn't have them
 
-    Note session_values, session_nll, log_marginal_likelihood and ibic come from the last
-    E-step, and group_effects and group_covariance come from the M-step after it. Once EM
-    has converged, that last M-step barely changes the group distribution.
+    Note session_values, session_nll, session_hessian, log_marginal_likelihood and ibic come
+    from the last E-step, and group_effects and group_covariance come from the M-step after
+    it. Once EM has converged, that last M-step barely changes the group distribution.
     """
 
     param_names: list
@@ -253,6 +267,9 @@ class HierarchicalFit:
     history: list
     learners: dict = field(default_factory=dict)
     held_out_nll: dict = None
+    session_hessian: dict = None
+    hessian_clipped: dict = None
+    first_iteration_starts: dict = None
 
     @property
     def group_sd(self):
@@ -400,7 +417,7 @@ def _fit_session(job):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         # Find the MAP: the parameters that minimize NLL - log N(x; mu, Sigma)
-        values, best, _ = fit_from_starts(
+        values, best, results = fit_from_starts(
             posterior, start_values, posterior.kinds, n_starts=n_starts, seed=seed,
         )
         # The MAP in unbounded numbers (the space the group distribution is normal in)
@@ -434,9 +451,16 @@ def _fit_session(job):
         # -0.5 * log|Hessian|: the width of the posterior around the MAP
         - 0.5 * np.linalg.slogdet(hessian)[1]
     )
+    # Where each starting point started and ended up (normal units), and how the
+    # optimizer did from there (to check for local optima, and how hard the fit was)
+    starts = [{
+        "start": _from_unbounded(result.x0, posterior.kinds), "values": _from_unbounded(result.x, posterior.kinds),
+        "objective": result.fun, "converged": bool(result.success), "evaluations": int(result.nfev),
+    } for result in results]
     return {
         "values": values, "x": x, "hessian": hessian, "nll": nll,
         "log_marginal_likelihood": log_marginal_likelihood, "hessian_clipped": hessian_clipped,
+        "starts": starts,
     }
 
 
@@ -650,6 +674,10 @@ def _run_em(session_nlls, kinds, group_keys, design_matrices, fits, session_star
         for group in fitting:
             fit = fits[group]
             fit["estimates"] = {key: estimates[key] for key in group_keys[group]}
+            # The first iteration is the only one with several starting points per session,
+            # so keep its starting points (later iterations start from the last MAP)
+            if iteration == 1:
+                fit["first_iteration_starts"] = {key: estimates[key]["starts"] for key in group_keys[group]}
             # How likely this group's data is given the group distribution this iteration started with
             log_marginal_likelihood = sum(
                 estimate["log_marginal_likelihood"] for estimate in fit["estimates"].values()
@@ -928,5 +956,8 @@ def fit_hierarchical(session_nlls, start_values, kinds, param_names=None, covari
             converged=fit["converged"],
             history=fit["history"],
             held_out_nll={key: held_out_nll[key] for key in group_keys[group]} if cross_validate else None,
+            session_hessian={key: estimates[key]["hessian"] for key in group_keys[group]},
+            hessian_clipped={key: estimates[key]["hessian_clipped"] for key in group_keys[group]},
+            first_iteration_starts=fit.get("first_iteration_starts"),
         )
     return results[None] if groups is None else results
