@@ -1,5 +1,5 @@
 """
-fitting.py
+optimize.py
 
 How every learner fits its parameters (fit_from_starts), and how to fit many hex
 learners at once (fit_many).

@@ -26,8 +26,7 @@ from .port_learning import (
     BayesianHiddenStatePortLearner,
     port_values_per_trial,
 )
-from .hierarchical import fit_hierarchical, HierarchicalFit
-from .fit_results import save_hierarchical_fit, load_hierarchical_fit
+from .fitting import fit_hierarchical, HierarchicalFit, save_hierarchical_fit, load_hierarchical_fit
 
 __all__ = [
     "HexMazeTDLearner",

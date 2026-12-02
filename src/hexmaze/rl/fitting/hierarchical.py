@@ -80,7 +80,7 @@ where the log marginal likelihood (how likely the data is given the group distri
 integrating over each session's parameters) comes from the same Laplace approximation.
 Lower is better. The group parameters are the effects and Sigma (so with no covariates
 and a diagonal Sigma, a mean and a spread for each fitted parameter). With groups, add up
-every group's iBIC. Note this iBIC is half the scale of BIC (bic in fitting.py), so don't
+every group's iBIC. Note this iBIC is half the scale of BIC (bic in optimize.py), so don't
 compare the two. (Huys et al. 2011 use -2 * log marginal likelihood, and the total number
 of choices instead of the number of sessions.)
 
@@ -124,7 +124,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import t as t_distribution
 
-from .fitting import _FROM_UNBOUNDED, _from_unbounded, _to_unbounded, fit_from_starts
+from .optimize import _FROM_UNBOUNDED, _from_unbounded, _to_unbounded, fit_from_starts
 
 __all__ = ["fit_hierarchical", "HierarchicalFit"]
 
@@ -243,8 +243,8 @@ class HierarchicalFit:
             whether the optimizer converged, and how many times it evaluated the objective}.
             The session's MAP on that iteration is the starting point with the lowest
             objective, so starting points that end up at different objectives mean the
-            likelihood has local optima. None for a fit picked up from a checkpoint saved
-            before we kept these
+            likelihood has local optima. None for a fit picked up from a checkpoint that
+            doesn't have them
 
     Note session_values, session_nll, session_hessian, log_marginal_likelihood and ibic come
     from the last E-step, and group_effects and group_covariance come from the M-step after

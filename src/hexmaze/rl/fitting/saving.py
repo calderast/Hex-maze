@@ -1,5 +1,5 @@
 """
-fit_results.py
+saving.py
 
 Save a hierarchical fit (from fit_hierarchical or a learner's fit_choices_hierarchical) as plain files (CSV and
 JSON), and load it back. Plain files still open after the code changes (a pickle of the fit doesn't), and they say
@@ -7,7 +7,7 @@ which code and data made the fit, so we can tell when a fit is out of date.
 
 save_hierarchical_fit writes one folder per fit:
     fit.json                what was fit: the learner and its model arguments (as text), each fitted parameter and
-                            its kind ("unit", "positive" or "real", see fitting.py), whether it was cross validated,
+                            its kind ("unit", "positive" or "real", see optimize.py), whether it was cross validated,
                             the git commit (and whether src/ had changes that weren't committed yet), the versions of
                             Python and the packages it ran with, the file each session came from with a hash of its
                             contents (so we can tell if a file changed later), and anything else we pass in `info`
@@ -41,7 +41,7 @@ save_hierarchical_fit writes one folder per fit:
 p(choice) = exp(-NLL / choices scored), the geometric mean of the probability of each choice.
 
 "Unbounded numbers" are the numbers the optimizer and the group distribution work in: the logit of a parameter
-between 0 and 1, the log of a parameter above 0, and a parameter that can be any number as it is (see fitting.py).
+between 0 and 1, the log of a parameter above 0, and a parameter that can be any number as it is (see optimize.py).
 Each session's posterior is approximately normal in these numbers (the Laplace approximation), centered on its fitted
 parameters with covariance inverse(Hessian).
 
@@ -64,12 +64,12 @@ import numpy as np
 import pandas as pd
 import scipy
 
-from .fitting import _FROM_UNBOUNDED, _TO_UNBOUNDED
+from .optimize import _FROM_UNBOUNDED, _TO_UNBOUNDED
 
 __all__ = ["save_hierarchical_fit", "load_hierarchical_fit"]
 
 # The repo this package lives in (if it's a git checkout), to save which commit made a fit
-_REPO = Path(__file__).resolve().parents[3]
+_REPO = Path(__file__).resolve().parents[4]
 
 # The parts of a session a hex learner's choice_nll uses
 _SESSION_FIELDS = ["trajectories", "rewards", "replayed_hexes", "swept_hexes", "mazes", "trials_per_block"]
@@ -101,8 +101,9 @@ def _code():
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=_REPO, capture_output=True, text=True)
         changed = subprocess.run(["git", "status", "--porcelain", "src"], cwd=_REPO, capture_output=True, text=True)
         code = {"commit": commit.stdout.strip() or None, "src changed since commit": bool(changed.stdout.strip())}
+    # The package is installed as hex-maze-neuro (see pyproject.toml)
     try:
-        code["hexmaze version"] = metadata.version("hexmaze")
+        code["hexmaze version"] = metadata.version("hex-maze-neuro")
     except metadata.PackageNotFoundError:
         code["hexmaze version"] = None
     return code

@@ -220,7 +220,7 @@ Tracking errors in a trajectory (e.g. a jump between two hexes that aren't neigh
 | `set_graph(maze)` | Swap in a new maze (e.g. on a barrier change) |
 | `critical_choice_points(start_port=None)` | The critical choice point(s) of the current maze |
 
-`fit_many(jobs)` (in `rl/fitting.py`) runs a dict of `{key: (learner class, fit_choices arguments)}` fits in parallel and returns
+`fit_many(jobs)` (in `rl/fitting/optimize.py`) runs a dict of `{key: (learner class, fit_choices arguments)}` fits in parallel and returns
 `{key: fitted learner}` (each fit runs its starting points one at a time, since the fits themselves are already in
 parallel).
 
@@ -233,7 +233,7 @@ parallel).
 ## How fitting works
 
 `fit_choices` fits the same way as the Daw lab's [em](https://github.com/ndawlab/em) package (the port learners fit
-the same way, see `fit_from_starts` in `rl/fitting.py`):
+the same way, see `fit_from_starts` in `rl/fitting/optimize.py`):
 
 - **Which parameters are fit**: `gamma` and `beta` for every learner, plus the parameters each of its update rules
   reads (each rule lists them in its `FIT_PARAMS`, e.g. `alpha` and `lam` for `TDLambdaRule`). Pass a value to fix a
@@ -251,7 +251,7 @@ the same way, see `fit_from_starts` in `rl/fitting.py`):
 
 `fit_choices_hierarchical(sessions, ...)` fits the same model to many sessions at once, hierarchically, like the Daw
 lab's em package (the EM method from [Huys et al. 2011](https://doi.org/10.1371/journal.pcbi.1002028), see
-`rl/hierarchical.py`). Each session gets its own parameters, but they're all drawn from one group distribution, which
+`rl/fitting/hierarchical.py`). Each session gets its own parameters, but they're all drawn from one group distribution, which
 we fit too. So a parameter a session can't pin down on its own (e.g. a learning rate it would fit at 1) gets pulled
 toward what's typical across sessions, while parameters it pins down well barely move.
 
@@ -333,7 +333,7 @@ Long fits can take a while, so pass `checkpoint="some_file.pkl"` to save the fit
 stops partway, running it again with the same file picks up where it left off (and if it already finished, gives
 back that fit).
 
-`fit_hierarchical` (in `rl/hierarchical.py`) is the general version: it takes one NLL function per session, so it
+`fit_hierarchical` (in `rl/fitting/hierarchical.py`) is the general version: it takes one NLL function per session, so it
 works for any model. `tests/test_hierarchical.py` checks that it gets the same answers as em.
 
 ## Things to watch out for
