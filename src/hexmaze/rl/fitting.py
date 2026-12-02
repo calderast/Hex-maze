@@ -77,7 +77,10 @@ def _minimize_from(job):
     objective, x0 = job
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return minimize(objective, x0=x0, method="L-BFGS-B")
+        result = minimize(objective, x0=x0, method="L-BFGS-B")
+    # Keep where it started, so we can compare the starting points
+    result.x0 = np.asarray(x0, dtype=float)
+    return result
 
 
 def fit_from_starts(objective, start_values, kinds, n_starts=8, seed=0, max_workers=1):
@@ -100,7 +103,7 @@ def fit_from_starts(objective, start_values, kinds, n_starts=8, seed=0, max_work
     Returns:
         tuple: (the best parameter values, the scipy OptimizeResult for the best starting
             point, the OptimizeResult for every starting point). Note an OptimizeResult's
-            x is in the optimizer's unbounded numbers
+            x is in the optimizer's unbounded numbers, and so is x0 (where it started)
     """
     rng = np.random.default_rng(seed)
     starts = [_to_unbounded(start_values, kinds)]
