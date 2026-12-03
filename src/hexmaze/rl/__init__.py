@@ -1,60 +1,10 @@
-from .hex_learning import (
-    HexMazeTDLearner,
-    KrauszDualLearner,
-    SWRDualLearner,
-    PersistenceLearner,
-    BaseHexLearner,
-    UpdateRule,
-    UpdateEvent,
-    RetrievalRule,
-    LocalRetrieval,
-    BestSweptRetrieval,
-    BestSweptOrCachedRetrieval,
-    FurthestSweptRetrieval,
-    pool_sweeps,
-    TDLambdaRule,
-    ModelBasedRule,
-    SWRRule,
-    ChoiceRule,
-    PersistenceRule,
-    fit_many,
-)
-from .port_learning import (
-    RescorlaWagner,
-    BayesianPortLearner,
-    HiddenStatePortLearner,
-    BayesianHiddenStatePortLearner,
-    port_values_per_trial,
-)
-from .fitting import fit_hierarchical, HierarchicalFit, save_hierarchical_fit, load_hierarchical_fit
+"""
+The reinforcement learning models moved to their own package, hex-maze-rl (https://github.com/calderast/hex-maze-rl).
+Install it with `pip install hex-maze-rl`, then import from `hexmaze_rl` instead of `hexmaze.rl`, e.g.
+`from hexmaze_rl import RescorlaWagner`.
+"""
 
-__all__ = [
-    "HexMazeTDLearner",
-    "KrauszDualLearner",
-    "SWRDualLearner",
-    "PersistenceLearner",
-    "BaseHexLearner",
-    "UpdateRule",
-    "UpdateEvent",
-    "RetrievalRule",
-    "LocalRetrieval",
-    "BestSweptRetrieval",
-    "BestSweptOrCachedRetrieval",
-    "FurthestSweptRetrieval",
-    "pool_sweeps",
-    "TDLambdaRule",
-    "ModelBasedRule",
-    "SWRRule",
-    "ChoiceRule",
-    "PersistenceRule",
-    "fit_many",
-    "fit_hierarchical",
-    "HierarchicalFit",
-    "save_hierarchical_fit",
-    "load_hierarchical_fit",
-    "RescorlaWagner",
-    "BayesianPortLearner",
-    "HiddenStatePortLearner",
-    "BayesianHiddenStatePortLearner",
-    "port_values_per_trial",
-]
+raise ImportError(
+    "The reinforcement learning models moved from hexmaze.rl to their own package, hex-maze-rl. Install it with "
+    "`pip install hex-maze-rl`, then import from hexmaze_rl instead (e.g. `from hexmaze_rl import RescorlaWagner`)."
+)

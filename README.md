@@ -76,24 +76,11 @@ Navigate to the `Tutorials/` folder and begin with the [`Getting_Started.ipynb`]
 - [Searching the maze configuration database for the mazes you want](./Tutorials/20_Maze_Configuration_Database_Search.ipynb)
 - [Searching the barrier sequence database for the sequence you want](./Tutorials/21_Barrier_Sequence_Database_Search.ipynb)
 - [Generating barrier sequences with custom criteria](./Tutorials/33_Generate_Custom_Barrier_Sequence_Database.ipynb)
-- [Learning port values from choices and reward outcomes](./Tutorials/40_Port_Value_Learning.ipynb)
-- [Comparing port value models](./Tutorials/41_Port_Value_Models.ipynb)
-- [More with port value models: fitting to rewards, uncertainty, and what each parameter does](./Tutorials/42_Port_Value_Models_Extended.ipynb)
-- [Learning hex values from trajectories: fitting, plotting, and animating models](./Tutorials/50_Hex_Value_Learning.ipynb)
 
 These 3 are also provided for reference:
 - [How the hex maze database was generated](./Tutorials/30_Generate_Hex_Maze_Database.ipynb)
 - [How the training maze database was generated](./Tutorials/31_Generate_Training_Maze_Database.ipynb)
 - [How the probability change database was generated](./Tutorials/32_Generate_Probability_Change_Database.ipynb)
-
-### Running the tests
-`tests/` has tests that check our work (e.g. that our hierarchical fitting gets the same answers as the Daw lab's em
-package). To run them, from the repo:
-
-```sh
-pip install -e ".[test]"  # once, to get pytest
-pytest tests/
-```
 
 ### Step 4: Explore and use the databases!
 This repo provides the following databases of valid maze configurations and barrier change sequences for the hex maze task:
@@ -142,33 +129,11 @@ This database was generated using the `Generate_Training_Maze_Database.ipynb` no
 
 ## Reinforcement Learning Models
 
-`src/hexmaze/rl` provides reinforcement learning agents for modeling port and hex values in the hex maze task. See the rl [README](src/hexmaze/rl/README.md) for full documentation.
-
-### Port value learning (outcome-based)
-
-Learns expected reward values for each port from binary reward sequences.
-
-- **`RescorlaWagner`** — Q-learning
-- **`BayesianPortLearner`** — Beta-binomial conjugate model with credible intervals
-- **`HiddenStatePortLearner`** — Bayesian belief over permutations of known reward probabilities
-
-All port learners support maximum-likelihood fitting (`.fit_rewards()` and `.fit_choices()`), BIC model comparison, and port values per trial (`port_values_per_trial`). See the port learning [README](src/hexmaze/rl/port_learning/README.md) for detailed docs, and the
-[Port Value Learning](./Tutorials/40_Port_Value_Learning.ipynb) tutorial to get started.
-
-### Hex value learning (trajectory-based)
-
-Learns values over individual hexes from the paths the rat runs (and whether each trial was rewarded).
-
-- **`HexMazeTDLearner`** — TD(λ) value learning
-- **`KrauszDualLearner`** — TD(λ) + a model-based memory trace (Krausz et al. 2023)
-- **`SWRDualLearner`** — TD(λ) + value updates from SWR replay
-
-Each learner can value moves locally or from the rat's sweeps (retrieval rules), and use either directional or
-goal-conditioned states. All hex learners support fitting to the rat's choices (`.fit_choices()`, or `fit_many` to fit
-many models in parallel), hierarchical fitting across sessions (`.fit_choices_hierarchical()`), BIC model comparison,
-value snapshots after every trial or step, value timeseries, animations of learning, simulation, configurable priors, and mid-session barrier changes.
-See the hex learning [README](src/hexmaze/rl/hex_learning/README.md) for detailed docs, and the
-[Hex Value Learning](./Tutorials/50_Hex_Value_Learning.ipynb) tutorial to get started.
+The reinforcement learning models of the rat's behavior (port value learning, hex value learning, and fitting them to
+the rat's choices, including hierarchically across sessions) are in their own package now:
+[hex-maze-rl](https://github.com/calderast/hex-maze-rl). Install it with `pip install hex-maze-rl` and import from
+`hexmaze_rl` (e.g. `from hexmaze_rl import KrauszDualLearner`). They used to be `hexmaze.rl`, which is in
+hex-maze-neuro versions before 2.0.
 
 ## Other info
 
