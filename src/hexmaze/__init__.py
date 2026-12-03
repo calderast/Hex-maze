@@ -23,7 +23,6 @@ def __getattr__(name):
     if name in _MOVED_TO_HEXMAZE_RL:
         raise ImportError(
             f"{name} moved from hexmaze to its own package, hex-maze-rl. Install it with `pip install hex-maze-rl`, "
-            f"then import it from hexmaze_rl instead (`from hexmaze_rl import {name}`). To keep importing it from "
-            f"hexmaze, install hex-maze-neuro<2."
+            f"then import it from hexmaze_rl instead (`from hexmaze_rl import {name}`)."
         )
     raise AttributeError(f"module 'hexmaze' has no attribute {name!r}")
