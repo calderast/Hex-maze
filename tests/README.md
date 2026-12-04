@@ -11,7 +11,8 @@ pytest tests/
 answers as the Daw lab's em package on em's reference data (the E-step, and the whole EM fit with a covariate, with
 and without a full covariance, the standard errors of the effects, and leave-one-subject-out cross validation). It
 also checks what we added on top of em: groups (each rat its own group distribution), text covariates, checkpoints,
-the starting points saved from the first EM iteration, and `fit_choices_hierarchical` with groups.
+the starting points saved from the first EM iteration, `fit_choices_hierarchical` with groups, and that
+`fit_dopamine_hierarchical` gets back the parameters simulated dopamine was made with.
 
 `test_saving.py` checks saving a hierarchical fit as plain files and loading it back
 (`src/hexmaze/rl/fitting/saving.py`): every table says the same thing as the fit itself (each group's iBIC, each
